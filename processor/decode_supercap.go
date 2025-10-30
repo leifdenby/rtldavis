@@ -3,7 +3,7 @@ package processor
 import (
 	"log/slog"
 
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/protocol"
 )
 
 // Decode the voltage of the super capacitor ("SuperCap").

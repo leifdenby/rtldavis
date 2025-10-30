@@ -40,8 +40,8 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/nathanmsmith/rtldavis/crc"
-	"github.com/nathanmsmith/rtldavis/dsp"
+	"github.com/leifdenby/rtldavis/crc"
+	"github.com/leifdenby/rtldavis/dsp"
 )
 
 var Verbose bool

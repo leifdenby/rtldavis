@@ -5,7 +5,7 @@ import (
 
 	"log/slog"
 
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/protocol"
 )
 
 // Decode the temperature reading from a message.

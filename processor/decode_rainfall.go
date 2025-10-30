@@ -3,7 +3,7 @@ package processor
 import (
 	"log/slog"
 
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/protocol"
 )
 
 // I'm not totally sure how rainfall and rain rate differ yet.

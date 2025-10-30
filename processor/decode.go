@@ -20,7 +20,7 @@
 package processor
 
 import (
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/protocol"
 )
 
 // https://github.com/dekay/im-me/blob/master/pocketwx/src/protocol.txt

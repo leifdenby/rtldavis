@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+
+############################
+# Builder (Go Modules mode)
+############################
+FROM golang:1.23 AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git cmake pkg-config build-essential \
+    libusb-1.0-0-dev librtlsdr-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# Enable Go Modules mode (default in Go 1.11+)
+WORKDIR /app
+
+# Copy go.mod and go.sum first to leverage Docker layer caching
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Copy the rest of the source code
+COPY ./ ./
+
+# Build the binary without debugging symbols
+RUN CGO_ENABLED=1 go build -o /tmp/rtldavis .
+
+############################
+# Runtime
+############################
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    libusb-1.0-0 librtlsdr0 rtl-sdr \
+ && rm -rf /var/lib/apt/lists/*
+
+# Copy the built binary from the builder stage
+COPY --from=builder /tmp/rtldavis /usr/local/bin/rtldavis
+
+# Default command runs rtldavis; override or use docker exec for tools like rtl_test
+ENTRYPOINT ["/usr/local/bin/rtldavis"]
+CMD ["-tf","EU","-tr","1"]

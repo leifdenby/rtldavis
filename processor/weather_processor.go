@@ -9,7 +9,7 @@ import (
 
 	"log/slog"
 
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/protocol"
 )
 
 type WindDatum struct {

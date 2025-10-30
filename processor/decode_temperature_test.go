@@ -3,8 +3,8 @@ package processor
 import (
 	"testing"
 
-	"github.com/nathanmsmith/rtldavis/dsp"
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/dsp"
+	"github.com/leifdenby/rtldavis/protocol"
 	"github.com/stretchr/testify/assert"
 )
 

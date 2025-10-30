@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"math"
 
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/protocol"
 )
 
 // Decode the windspeed reading from a message.

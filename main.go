@@ -45,8 +45,8 @@ import (
 	"log/slog"
 
 	rtlsdr "github.com/jpoirier/gortlsdr"
-	"github.com/nathanmsmith/rtldavis/processor"
-	"github.com/nathanmsmith/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/processor"
+	"github.com/leifdenby/rtldavis/protocol"
 )
 
 // nms: max transmitter?
@@ -313,12 +313,23 @@ func main() {
 			}
 		}
 	}()
+	
 
 	processor := processor.NewWeatherProcessor(
-		*serverSrv,
+		// if serverSrv is nil, pass empty string
+		func() string {
+			if serverSrv != nil {
+				return *serverSrv
+			}
+			return ""
+		}(),
 		5*time.Second, // Send every 5 seconds
 		100,           // or when batch size reaches 100
 	)
+
+	if processor == nil {
+		log.Fatal("Failed to initialize WeatherProcessor: processor is nil")
+	}
 
 	defer func() {
 		in.Close()

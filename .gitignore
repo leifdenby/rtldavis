@@ -24,3 +24,5 @@ _testmain.go
 *.prof
 
 data
+nodered-data/
+.codex-session

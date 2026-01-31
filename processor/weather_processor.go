@@ -1,15 +1,14 @@
 package processor
 
 import (
-	"bytes"
 	"encoding/json"
-	"net/http"
 	"sync"
 	"time"
 
 	"log/slog"
 
 	"github.com/leifdenby/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/publisher"
 )
 
 type WindDatum struct {
@@ -62,23 +61,20 @@ type WeatherDatum struct {
 type WeatherProcessor struct {
 	// The data
 	data WeatherDatum
-	// temperature *TemperatureDatum
-	// wind        *WindDatum
-	// humidity    *HumidityDatum
 
 	mutex       sync.Mutex
 	batchSize   int
 	interval    time.Duration
-	serverURL   string
+	publisher   publisher.Publisher
 	messageChan chan protocol.Message
 	done        chan struct{}
 }
 
-func NewWeatherProcessor(serverURL string, interval time.Duration, batchSize int) *WeatherProcessor {
+func NewWeatherProcessor(pub publisher.Publisher, interval time.Duration, batchSize int) *WeatherProcessor {
 	bp := &WeatherProcessor{
 		batchSize:   batchSize,
 		interval:    interval,
-		serverURL:   serverURL,
+		publisher:   pub,
 		messageChan: make(chan protocol.Message, batchSize),
 		done:        make(chan struct{}),
 	}
@@ -242,25 +238,13 @@ func (wp *WeatherProcessor) sendData() {
 		return
 	}
 
-	// Send the HTTP POST request
-	resp, err := http.Post(wp.serverURL, "application/json", bytes.NewBuffer(payload))
-	if err != nil {
-		slog.Error("Error POSTing data", "error", err, "payload", payload)
-		return
-	}
-	defer func() {
-		if closeErr := resp.Body.Close(); closeErr != nil {
-			slog.Error("Error closing response body", "error", closeErr)
-		}
-	}()
-
-	slog.Info("Successfully POSTed weather data", "payload", payload)
-
-	if resp.StatusCode != http.StatusCreated {
-		slog.Error("Server returned non-Created status", "status", resp.Status)
+	// Delegate publishing to the publisher
+	if err := wp.publisher.Publish(payload); err != nil {
+		slog.Error("Error publishing data", "error", err, "payload", payload)
 		return
 	}
 
+	slog.Info("Successfully published weather data", "payload", payload)
 	wp.clearData()
 }
 

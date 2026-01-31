@@ -3,7 +3,9 @@
 ############################
 # Builder (Go Modules mode)
 ############################
-FROM golang:1.23 AS builder
+FROM golang:1.24 AS builder
+
+ARG GIT_SHA=unknown
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git cmake pkg-config build-essential \
@@ -27,6 +29,9 @@ RUN CGO_ENABLED=1 go build -o /tmp/rtldavis .
 # Runtime
 ############################
 FROM debian:bookworm-slim AS runtime
+
+ARG GIT_SHA=unknown
+LABEL org.opencontainers.image.revision=$GIT_SHA
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \

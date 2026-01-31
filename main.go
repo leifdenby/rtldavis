@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -47,6 +48,7 @@ import (
 	rtlsdr "github.com/jpoirier/gortlsdr"
 	"github.com/leifdenby/rtldavis/processor"
 	"github.com/leifdenby/rtldavis/protocol"
+	"github.com/leifdenby/rtldavis/publisher"
 )
 
 // nms: max transmitter?
@@ -65,6 +67,11 @@ var (
 	disableAfc      *bool   // -noafc = disable any automatic corrections
 	deviceString    *string // -d = device serial number or device index
 	serverSrv       *string // -gs = decode the packets and send to server
+	publisherType   *string // -publisher = type of publisher (mqtt or graphite)
+	mqttBroker      *string // -mqtt-broker = MQTT broker URL
+	mqttTopic       *string // -mqtt-topic = MQTT topic
+	graphiteURL     *string // -graphite-url = Graphite server URL
+	serverURL       string  // -server = external server URL
 	// general
 	actChan [maxTr]int // list with actual channels (0-7);
 	// nms: not sure what this comment means
@@ -151,13 +158,21 @@ func init() {
 	verbose = flag.Bool("v", false, "emit verbose debug messages")
 	disableAfc = flag.Bool("noafc", false, "disable any AFC")
 	deviceString = flag.String("d", "0", "device serial number or device index")
-	flag.Func("gs", "decode packets and send to server", func(s string) error {
-	    serverSrv = &s
-	    return nil
+	flag.StringVar(&serverURL, "server", "", "external server URL (mqtt://host:port or graphite://host:port)")
+	flag.Func("gs", "deprecated: use -server instead", func(s string) error {
+		serverURL = s
+		return nil
 	})
+	publisherType = flag.String("publisher", "mqtt", "type of publisher: mqtt or graphite")
+	mqttBroker = flag.String("mqtt-broker", "tcp://localhost:1883", "MQTT broker URL")
+	mqttTopic = flag.String("mqtt-topic", "weather/data", "MQTT topic")
+	graphiteURL = flag.String("graphite-url", "http://localhost:2003", "Graphite server URL")
 
 	flag.Parse()
 	protocol.Verbose = *verbose
+	if serverURL != "" {
+		serverSrv = &serverURL
+	}
 
 	log.Printf("rtldavis.go VERSION=%s", VERSION)
 	// convert tranceiver code to act channels
@@ -186,6 +201,55 @@ func init() {
 		testChannelFreq = startFreq - stepFreq
 	}
 
+}
+
+func buildPublisher(serverURL string, mqttTopic string) (publisher.Publisher, error) {
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		return nil, err
+	}
+
+	switch u.Scheme {
+	case "mqtt", "mqtts", "tcp", "ssl":
+		host := u.Host
+		if host == "" {
+			host = u.Path
+		}
+		if host == "" {
+			return nil, fmt.Errorf("mqtt server URL missing host: %q", serverURL)
+		}
+		brokerURL := serverURL
+		if u.Scheme == "mqtt" {
+			brokerURL = "tcp://" + host
+		} else if u.Scheme == "mqtts" {
+			brokerURL = "ssl://" + host
+		}
+		mqttConfig := publisher.MQTTConfig{
+			BrokerURL: brokerURL,
+			Topic:     mqttTopic,
+			ClientID:  "rtldavis",
+			QoS:       1,
+			Retain:    false,
+		}
+		return publisher.NewMQTTPublisher(mqttConfig)
+	case "graphite":
+		host := u.Host
+		if host == "" {
+			host = u.Path
+		}
+		if host == "" {
+			return nil, fmt.Errorf("graphite server URL missing host: %q", serverURL)
+		}
+		graphiteURL := "http://" + host
+		if u.Host != "" && u.Path != "" {
+			graphiteURL += u.Path
+		}
+		return publisher.NewGraphitePublisher(graphiteURL), nil
+	case "http", "https":
+		return publisher.NewGraphitePublisher(serverURL), nil
+	default:
+		return nil, fmt.Errorf("unsupported server scheme %q (use mqtt:// or graphite://)", u.Scheme)
+	}
 }
 
 func main() {
@@ -313,22 +377,23 @@ func main() {
 			}
 		}
 	}()
-	
 
-	processor := processor.NewWeatherProcessor(
-		// if serverSrv is nil, pass empty string
-		func() string {
-			if serverSrv != nil {
-				return *serverSrv
-			}
-			return ""
-		}(),
-		5*time.Second, // Send every 5 seconds
-		100,           // or when batch size reaches 100
-	)
-
-	if processor == nil {
-		log.Fatal("Failed to initialize WeatherProcessor: processor is nil")
+	var wp *processor.WeatherProcessor
+	if serverSrv != nil {
+		pub, err := buildPublisher(*serverSrv, *mqttTopic)
+		if err != nil {
+			log.Fatalf("Failed to initialize publisher: %v", err)
+		}
+		wp = processor.NewWeatherProcessor(
+			pub,
+			5*time.Second, // Send every 5 seconds
+			100,           // or when batch size reaches 100
+		)
+		if wp == nil {
+			log.Fatal("Failed to initialize WeatherProcessor: processor is nil")
+		}
+	} else {
+		log.Printf("External publisher disabled (no -server provided)")
 	}
 
 	defer func() {
@@ -429,6 +494,19 @@ func main() {
 					continue // read next message
 				}
 				curTime = time.Now().UnixNano()
+				if *verbose {
+					log.Printf(
+						"message received: id=%d batteryLow=%t receivedAt=%s hopChanIdx=%d channelFreq=%d freqCorr=%d freqCorrection=%d data=%02X",
+						msg.ID,
+						msg.BatteryLow,
+						msg.ReceivedAt.Format(time.RFC3339Nano),
+						actHopChanIdx,
+						channelFreq,
+						freqCorr,
+						freqCorrection,
+						msg.Data,
+					)
+				}
 				//log.Printf("msg.Data: %02X", msg.Data)
 				// Keep track of duplicate packets
 				seen := string(msg.Data)
@@ -471,7 +549,7 @@ func main() {
 							log.Printf("%02X %d %d %d %d %d msg.ID=%d undefined:%d",
 								msg.Data, chTotMsgs[0], chTotMsgs[1], chTotMsgs[2], chTotMsgs[3], totInit, msg.ID, idUndefs)
 						} else if serverSrv != nil {
-							processor.AddMessage(msg)
+							wp.AddMessage(msg)
 						} else {
 							log.Printf("%02X %d %d %d %d %d msg.ID=%d",
 								msg.Data, chTotMsgs[0], chTotMsgs[1], chTotMsgs[2], chTotMsgs[3], totInit, msg.ID)

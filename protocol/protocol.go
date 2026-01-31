@@ -89,7 +89,8 @@ func NewParser(symbolLength int, tf string) (p Parser) {
 
 	if tf == "EU" {
 		p.channels = []int{
-			868077250, 868197250, 868317250, 868437250, 868557250, // EU test 20190324
+			// 868077250, 868197250, 868317250, 868437250, 868557250, // EU test 20190324
+			868066700, 868186300, 868306700, 868427100, 868549000,
 		}
 		p.ChannelCount = len(p.channels)
 		p.hopIdx = rand.Intn(p.ChannelCount)
@@ -216,15 +217,24 @@ func (p *Parser) Parse(pkts []dsp.Packet) (msgs []Message) {
 		for idx, b := range pkt.Data {
 			pkt.Data[idx] = SwapBitOrder(b)
 		}
+		if Verbose {
+			log.Printf("packet received: idx=%d data=% X", pkt.Idx, pkt.Data)
+		}
 		// Keep track of duplicate packets.
 		s := string(pkt.Data)
 		if seen[s] {
+			if Verbose {
+				log.Printf("packet duplicate: idx=%d data=% X", pkt.Idx, pkt.Data)
+			}
 			continue
 		}
 		seen[s] = true
 
 		// If the checksum fails, bail.
 		if p.Checksum(pkt.Data[2:]) != 0 {
+			if Verbose {
+				log.Printf("packet checksum failed: idx=%d data=% X", pkt.Idx, pkt.Data)
+			}
 			continue
 		}
 		// Thanks to Steve Wormley for an improved calculation of freqError.
@@ -255,6 +265,18 @@ func (p *Parser) Parse(pkts []dsp.Packet) (msgs []Message) {
 		// measured in radians.
 		freqerr := -int((mean * float64(p.Cfg.SampleRate)) / (2 * math.Pi))
 		msg := NewMessage(pkt)
+		if Verbose {
+			log.Printf(
+				"parsed message: id=%d batteryLow=%t receivedAt=%s hopIdx=%d hopChan=%d freqerr=%d data=% X",
+				msg.ID,
+				msg.BatteryLow,
+				msg.ReceivedAt.Format(time.RFC3339Nano),
+				p.hopIdx,
+				p.hopPattern[p.hopIdx],
+				freqerr,
+				msg.Data,
+			)
+		}
 		msgs = append(msgs, msg)
 		// Per transmitter and per channel we have a list of p.maxTrChList frequency errors
 		// The average value of the frequencu erreors in the list is used for the frequency correction.

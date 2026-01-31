@@ -1,0 +1,48 @@
+services:
+  rtldavis:
+    build:
+      context: .
+      dockerfile: dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+    image: rtldavis:latest
+    container_name: rtldavis
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    command: >
+      -mqtt-broker tcp://mqtt:1883
+      -tf EU
+      #-tr 1
+      #-fc -217250
+    restart: unless-stopped
+    networks:
+      - backend-mqtt
+
+  nodered:
+    image: nodered/node-red:latest
+    container_name: nodered
+    restart: unless-stopped
+    networks:
+      - backend-mqtt
+      - frontend
+    # quick local test without traefik:
+    # ports:
+    #   - "1880:1880"
+    volumes:
+      - ./nodered-data:/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      - "traefik.http.routers.nodered-https.entrypoints=https"
+      - "traefik.http.routers.nodered-https.rule=Host(`mqtt-view.denby.eu`)"
+      - "traefik.http.routers.nodered-https.tls=true"
+      - "traefik.http.routers.nodered-https.tls.certresolver=myresolver"
+      - "traefik.http.services.nodered.loadbalancer.server.port=1880"
+
+networks:
+  backend-mqtt:
+    name: backend-mqtt
+    external: true
+  frontend:
+    name: frontend
+    external: true

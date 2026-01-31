@@ -117,6 +117,7 @@ var (
 
 	// init
 	visitCount int // number of different active channels seen during init
+	initHopIdx int // hop index while searching for transmitters
 
 	// msg handling
 	lastRecMsg string // string of last received raw code
@@ -256,6 +257,7 @@ func main() {
 	// var sdrIndex int
 	p := protocol.NewParser(14, *transmitterFreq)
 	p.Cfg.Log()
+	log.Printf("Listening frequencies (%s): %v", *transmitterFreq, p.ChannelFrequencies())
 
 	fs := p.Cfg.SampleRate
 
@@ -410,11 +412,12 @@ func main() {
 	block := make([]byte, p.Cfg.BlockSize2)
 	initTransmitrs = true
 	maxFreq = p.ChannelCount
+	initHopIdx = 0
 
 	// Set the idLoopPeriods for one full rotation of the pattern + 1.
 	loopPeriod = time.Duration(maxFreq+2) * idLoopPeriods[actChan[maxChan-1]]
 	loopTimer := time.After(loopPeriod) // loopTimer of highest transmitter
-	log.Printf("Init channels: wait max %d seconds for a message of each transmitter", loopPeriod/1000000000)
+	log.Printf("Init channels: wait max %d seconds before init hop", loopPeriod/1000000000)
 
 	for {
 		select {
@@ -469,8 +472,9 @@ func main() {
 					totInit++
 					loopPeriod = time.Duration(maxFreq+2) * idLoopPeriods[actChan[maxChan-1]]
 					loopTimer = time.After(loopPeriod)
-					log.Printf("Init channels: wait max %d seconds for a message of each transmitter", loopPeriod/1000000000)
-					nextHop <- p.SetHop(0, 0)
+					log.Printf("Init channels: wait max %d seconds before init hop", loopPeriod/1000000000)
+					nextHop <- p.SetHop(initHopIdx, 0)
+					initHopIdx = (initHopIdx + 1) % maxFreq
 				}
 			}
 

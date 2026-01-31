@@ -22,8 +22,9 @@ RUN go mod download
 # Copy the rest of the source code
 COPY ./ ./
 
-# Build the binary without debugging symbols
+# Build the binaries without debugging symbols
 RUN CGO_ENABLED=1 go build -o /tmp/rtldavis .
+RUN CGO_ENABLED=1 go build -o /tmp/freqscan ./cmd/freqscan
 
 ############################
 # Runtime
@@ -38,8 +39,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libusb-1.0-0 librtlsdr0 rtl-sdr \
  && rm -rf /var/lib/apt/lists/*
 
-# Copy the built binary from the builder stage
+# Copy the built binaries from the builder stage
 COPY --from=builder /tmp/rtldavis /usr/local/bin/rtldavis
+COPY --from=builder /tmp/freqscan /usr/local/bin/freqscan
 
 # Default command runs rtldavis; override or use docker exec for tools like rtl_test
 ENTRYPOINT ["/usr/local/bin/rtldavis"]

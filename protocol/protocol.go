@@ -81,6 +81,12 @@ type Parser struct {
 	factor         float32
 }
 
+func (p *Parser) ChannelFrequencies() []int {
+	out := make([]int, len(p.channels))
+	copy(out, p.channels)
+	return out
+}
+
 func NewParser(symbolLength int, tf string) (p Parser) {
 	p.Cfg = NewPacketConfig(symbolLength)
 	p.Demodulator = dsp.NewDemodulator(&p.Cfg)
@@ -89,8 +95,7 @@ func NewParser(symbolLength int, tf string) (p Parser) {
 
 	if tf == "EU" {
 		p.channels = []int{
-			// 868077250, 868197250, 868317250, 868437250, 868557250, // EU test 20190324
-			868066700, 868186300, 868306700, 868427100, 868549000,
+			867931234, 868066244, 868218588, 868324301, 868475912,
 		}
 		p.ChannelCount = len(p.channels)
 		p.hopIdx = rand.Intn(p.ChannelCount)
@@ -231,9 +236,10 @@ func (p *Parser) Parse(pkts []dsp.Packet) (msgs []Message) {
 		seen[s] = true
 
 		// If the checksum fails, bail.
-		if p.Checksum(pkt.Data[2:]) != 0 {
+		crc := p.Checksum(pkt.Data[2:])
+		if crc != 0 {
 			if Verbose {
-				log.Printf("packet checksum failed: idx=%d data=% X", pkt.Idx, pkt.Data)
+				log.Printf("packet checksum failed: idx=%d crc=0x%04X data=% X", pkt.Idx, crc, pkt.Data)
 			}
 			continue
 		}

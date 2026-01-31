@@ -83,6 +83,18 @@ Usage of rtldavis:
         Default = -u false
 ```
 
+## Technical details
+
+CRC value
+The CRC value is a checksum computed over the received packet payload. A CRC of 0 means the packet
+passed the integrity check. A non-zero CRC means some bits were corrupted (or the wrong modulation
+parameters were used), so the packet is discarded.
+
+PPM
+PPM stands for "parts per million" and is used to correct the RTL-SDR oscillator error. For example,
+an error of 20 ppm at 868 MHz is about a 17.4 kHz frequency offset. Using `-ppm` shifts the tuner to
+compensate so demodulation and CRC checks succeed.
+
 ### License
 
 The source of this project is licensed under GPL v3.0. See the LICENSE file for details.

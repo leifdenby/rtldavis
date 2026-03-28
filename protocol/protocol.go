@@ -95,7 +95,9 @@ func NewParser(symbolLength int, tf string) (p Parser) {
 
 	if tf == "EU" {
 		p.channels = []int{
-			867931234, 868066244, 868218588, 868324301, 868475912,
+			// 867931234, 868066244, 868218588, 868324301, 868475912,
+			// 868_067_000, 868_186_000, 868_304_000, 868_424_000, 868_544_000
+			868067000, 868186000, 868304000, 868424000, 868544000,
 		}
 		p.ChannelCount = len(p.channels)
 		p.hopIdx = rand.Intn(p.ChannelCount)

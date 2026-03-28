@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,11 @@ type pulse struct {
 type peak struct {
 	freqHz float64
 	power  float64
+}
+
+type waterfallScale struct {
+	min float64
+	max float64
 }
 
 func main() {
@@ -57,9 +63,18 @@ func main() {
 		timeGapTol      float64
 		topN            int
 		windowName      string
-		avgAlpha        float64
-		peakSNRDb       float64
+		fastAlpha       float64
+		slowAlpha       float64
+		peakDeltaDb     float64
 		topPerFFT       int
+		waterfall       bool
+		wfWidth         int
+		wfUnicode       bool
+		wfColor         bool
+		wfIntervalMs    int
+		wfNewMs         int
+		wfMinDb         float64
+		wfMaxDb         float64
 	)
 
 	flag.StringVar(&region, "region", "EU", "frequency region: EU, US, or NZ (used if -freqs not set)")
@@ -68,7 +83,7 @@ func main() {
 	flag.Float64Var(&bandStartHz, "band-start", 0, "override band start frequency in Hz (optional)")
 	flag.Float64Var(&bandEndHz, "band-end", 0, "override band end frequency in Hz (optional)")
 	flag.IntVar(&sampleRate, "sample-rate", 1000000, "sample rate in Hz")
-	flag.IntVar(&fftSize, "fft-size", 4096, "FFT size (power of two)")
+	flag.IntVar(&fftSize, "fft-size", 8192, "FFT size (power of two)")
 	flag.IntVar(&dwellMs, "dwell-ms", 500, "dwell time per center frequency in ms")
 	flag.Float64Var(&minSepHz, "min-sep-hz", 80000, "minimum separation between detected peaks in Hz")
 	flag.IntVar(&gain, "gain", 0, "tuner gain in tenths of dB (0 = auto)")
@@ -87,10 +102,23 @@ func main() {
 	flag.IntVar(&topN, "top-n", 20, "number of top candidates to keep after initial scan")
 	flag.IntVar(&maxInitCount, "max-init-count", 2, "discard candidates with more than this many pulses during initial scan")
 	flag.StringVar(&windowName, "window", "blackmanharris", "window type: blackmanharris, hann, hamming, blackman, rect")
-	flag.Float64Var(&avgAlpha, "avg-alpha", 0.2, "EMA alpha for spectrum averaging (0-1)")
-	flag.Float64Var(&peakSNRDb, "peak-snr-db", 6, "min dB above noise floor to count as a peak")
+	flag.Float64Var(&fastAlpha, "fast-alpha", 0.4, "EMA alpha for fast spectrum (0-1)")
+	flag.Float64Var(&slowAlpha, "slow-alpha", 0.02, "EMA alpha for slow spectrum (0-1)")
+	flag.Float64Var(&peakDeltaDb, "peak-delta-db", 6, "min dB above slow baseline to count as a peak")
 	flag.IntVar(&topPerFFT, "top-per-fft", 10, "max peaks per FFT to consider after thresholding")
+	flag.BoolVar(&waterfall, "waterfall", false, "render ASCII waterfall line each update")
+	flag.IntVar(&wfWidth, "waterfall-width", 0, "waterfall width in characters (0 = auto)")
+	flag.BoolVar(&wfUnicode, "waterfall-unicode", false, "use unicode grayscale characters for waterfall")
+	flag.BoolVar(&wfColor, "waterfall-color", false, "use ANSI color for waterfall")
+	flag.IntVar(&wfIntervalMs, "waterfall-interval-ms", 100, "waterfall update interval in ms")
+	flag.IntVar(&wfNewMs, "waterfall-new-ms", 1500, "highlight newly added candidate bins for this many ms")
+	flag.Float64Var(&wfMinDb, "waterfall-min-db", 0, "fixed waterfall minimum dB (0 = auto)")
+	flag.Float64Var(&wfMaxDb, "waterfall-max-db", 0, "fixed waterfall maximum dB (0 = auto)")
 	flag.Parse()
+
+	if wfWidth <= 0 {
+		wfWidth = detectTerminalWidth(120)
+	}
 
 	freqs := parseFreqs(freqListStr)
 	if len(freqs) == 0 {
@@ -102,6 +130,53 @@ func main() {
 
 	if !isPowerOfTwo(fftSize) {
 		log.Fatalf("fft-size must be power of two, got %d", fftSize)
+	}
+
+	if waterfall {
+		cfg := scanConfig{
+			Region:              region,
+			Freqs:               freqs,
+			MarginPct:           marginPct,
+			BandStartHz:         bandStartHz,
+			BandEndHz:           bandEndHz,
+			SampleRate:          sampleRate,
+			FFTSize:             fftSize,
+			DwellMs:             dwellMs,
+			MinSepHz:            minSepHz,
+			Gain:                gain,
+			PPM:                 ppm,
+			FC:                  fc,
+			DeviceIndex:         deviceIndex,
+			CyclesNeeded:        cyclesNeeded,
+			UpdateSec:           updateSec,
+			MaxInitCount:        maxInitCount,
+			MinGapMs:            minGapMs,
+			InitialScanSec:      initialScanSec,
+			MaxCycleScanSec:     maxCycleScanSec,
+			CycleMinSec:         cycleMinSec,
+			CycleMaxSec:         cycleMaxSec,
+			FreqGapTol:          freqGapTol,
+			TimeGapTol:          timeGapTol,
+			TopN:                topN,
+			WindowName:          windowName,
+			FastAlpha:           fastAlpha,
+			SlowAlpha:           slowAlpha,
+			PeakDeltaDb:         peakDeltaDb,
+			TopPerFFT:           topPerFFT,
+			WaterfallWidth:      wfWidth,
+			WaterfallUnicode:    wfUnicode,
+			WaterfallColor:      wfColor,
+			WaterfallIntervalMs: wfIntervalMs,
+			WaterfallNewMs:      wfNewMs,
+			WaterfallScale: waterfallScale{
+				min: wfMinDb,
+				max: wfMaxDb,
+			},
+		}
+		if err := runTUI(cfg); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	bandStart := bandStartHz
@@ -121,7 +196,7 @@ func main() {
 	log.Printf("Sample rate: %d Hz, FFT size: %d (bin %.1f Hz)", sampleRate, fftSize, binWidth)
 	log.Printf("Sweep centers (%d): %v", len(centers), centers)
 	log.Printf("Initial scan: %ds, then top %d candidates, then %d cycles", initialScanSec, topN, cyclesNeeded)
-	log.Printf("Window=%s avg-alpha=%.2f peak-snr-db=%.1f", windowName, avgAlpha, peakSNRDb)
+	log.Printf("Window=%s fast-alpha=%.2f slow-alpha=%.2f peak-delta-db=%.1f", windowName, fastAlpha, slowAlpha, peakDeltaDb)
 
 	dev, err := rtlsdr.Open(deviceIndex)
 	if err != nil {
@@ -155,9 +230,11 @@ func main() {
 	buf := make([]uint8, fftSize*2)
 	samples := make([]complex128, fftSize)
 	binCount := int(math.Ceil((bandEnd-bandStart)/binWidth)) + 1
-	avgBins := make([]float64, binCount)
-	for i := range avgBins {
-		avgBins[i] = -200
+	fastBins := make([]float64, binCount)
+	slowBins := make([]float64, binCount)
+	for i := range fastBins {
+		fastBins[i] = -200
+		slowBins[i] = -200
 	}
 
 	cands := make(map[int]*candidate)
@@ -198,15 +275,18 @@ func main() {
 				bytesToComplex(buf, samples)
 				applyWindow(samples, window)
 				fftInPlace(samples)
-				updateAvgBins(samples, avgBins, avgAlpha, center, bandStart, bandEnd, binWidth)
+				updateAvgBins(samples, fastBins, fastAlpha, center, bandStart, bandEnd, binWidth)
+				updateAvgBins(samples, slowBins, slowAlpha, center, bandStart, bandEnd, binWidth)
 
 				if time.Since(lastUpdate) >= time.Duration(updateSec)*time.Second {
 					lastUpdate = time.Now()
-					peaks := findPeaks(avgBins, bandStart, binWidth, peakSNRDb, topPerFFT)
+					deltaBins := delta(fastBins, slowBins)
+					peaks := findPeaks(deltaBins, bandStart, binWidth, peakDeltaDb, topPerFFT)
+					peaks = selectPeaks(peaks, minSepHz, topPerFFT)
 					now := time.Now()
 					for _, p := range peaks {
 						bin := int((p.freqHz - bandStart) / binWidth)
-						if bin < 0 || bin >= len(avgBins) {
+						if bin < 0 || bin >= len(fastBins) {
 							continue
 						}
 						cand := cands[bin]
@@ -475,20 +555,20 @@ func updateAvgBins(fft []complex128, avg []float64, alpha float64, center, bandS
 	}
 }
 
-func findPeaks(avgBins []float64, bandStart, binWidth, snrDb float64, maxPeaks int) []peak {
-	if len(avgBins) < 3 {
+func findPeaks(deltaBins []float64, bandStart, binWidth, deltaDb float64, maxPeaks int) []peak {
+	if len(deltaBins) < 3 {
 		return nil
 	}
 
-	noise := median(avgBins)
-	threshold := noise + snrDb
+	noise := median(deltaBins)
+	threshold := noise + deltaDb
 	peaks := make([]peak, 0, maxPeaks)
 
-	for i := 1; i < len(avgBins)-1; i++ {
-		if avgBins[i] > avgBins[i-1] && avgBins[i] > avgBins[i+1] && avgBins[i] >= threshold {
+	for i := 1; i < len(deltaBins)-1; i++ {
+		if deltaBins[i] > deltaBins[i-1] && deltaBins[i] > deltaBins[i+1] && deltaBins[i] >= threshold {
 			peaks = append(peaks, peak{
 				freqHz: bandStart + float64(i)*binWidth,
-				power:  avgBins[i],
+				power:  deltaBins[i],
 			})
 		}
 	}
@@ -498,6 +578,42 @@ func findPeaks(avgBins []float64, bandStart, binWidth, snrDb float64, maxPeaks i
 		peaks = peaks[:maxPeaks]
 	}
 	return peaks
+}
+
+func delta(fast, slow []float64) []float64 {
+	n := len(fast)
+	if len(slow) < n {
+		n = len(slow)
+	}
+	out := make([]float64, n)
+	for i := 0; i < n; i++ {
+		out[i] = fast[i] - slow[i]
+	}
+	return out
+}
+
+func selectPeaks(peaks []peak, minSepHz float64, maxPeaks int) []peak {
+	if len(peaks) == 0 {
+		return nil
+	}
+	sort.Slice(peaks, func(i, j int) bool { return peaks[i].power > peaks[j].power })
+	selected := make([]peak, 0, maxPeaks)
+	for _, p := range peaks {
+		ok := true
+		for _, s := range selected {
+			if math.Abs(p.freqHz-s.freqHz) < minSepHz {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			selected = append(selected, p)
+			if len(selected) >= maxPeaks {
+				break
+			}
+		}
+	}
+	return selected
 }
 
 func topCandidates(cands map[int]*candidate, minSepHz float64, maxPeaks int) []candidate {
@@ -705,4 +821,192 @@ func meanStd(vals []float64) (float64, float64) {
 
 func isPowerOfTwo(n int) bool {
 	return n > 0 && (n&(n-1)) == 0
+}
+
+func detectTerminalWidth(def int) int {
+	if def <= 0 {
+		def = 120
+	}
+	if val := getenv("COLUMNS"); val != "" {
+		var w int
+		if _, err := fmt.Sscanf(val, "%d", &w); err == nil && w > 20 {
+			return w
+		}
+	}
+	return def
+}
+
+func getenv(key string) string {
+	return strings.TrimSpace(os.Getenv(key))
+}
+
+func renderWaterfall(avgBins []float64, width int, unicode, color bool, peakBins map[int]bool, recentBins map[int]time.Time, pulseBins map[int]bool, recentFor time.Duration, now time.Time, scale *waterfallScale) string {
+	if width <= 0 {
+		width = 80
+	}
+	if len(avgBins) == 0 {
+		return ""
+	}
+
+	minVal, maxVal := scaleBounds(avgBins, scale)
+
+	chars := []rune(" .:-=+*#%@")
+	if unicode {
+		chars = []rune(" ▁▂▃▄▅▆▇█")
+	}
+	binPerCol := float64(len(avgBins)) / float64(width)
+	out := make([]rune, 0, width)
+
+	for i := 0; i < width; i++ {
+		start := int(math.Floor(float64(i) * binPerCol))
+		end := int(math.Floor(float64(i+1) * binPerCol))
+		if end <= start {
+			end = start + 1
+		}
+		if end > len(avgBins) {
+			end = len(avgBins)
+		}
+
+		var sum float64
+		for j := start; j < end; j++ {
+			sum += avgBins[j]
+		}
+		avg := sum / float64(end-start)
+		norm := (avg - minVal) / (maxVal - minVal)
+		if norm < 0 {
+			norm = 0
+		} else if norm > 1 {
+			norm = 1
+		}
+		idx := int(norm * float64(len(chars)-1))
+		if color {
+			out = append(out, colorize(chars[idx], norm, peakBins, recentBins, pulseBins, recentFor, now, start, end)...)
+		} else {
+			out = append(out, chars[idx])
+		}
+	}
+
+	return string(out)
+}
+
+func scaleBounds(avgBins []float64, scale *waterfallScale) (float64, float64) {
+	if scale == nil {
+		minVal := percentile(avgBins, 0.05)
+		maxVal := percentile(avgBins, 0.95)
+		if maxVal <= minVal {
+			maxVal = minVal + 1
+		}
+		return minVal, maxVal
+	}
+
+	if scale.max <= scale.min {
+		scale.min = percentile(avgBins, 0.05)
+		scale.max = percentile(avgBins, 0.95)
+		if scale.max <= scale.min {
+			scale.max = scale.min + 1
+		}
+	}
+	return scale.min, scale.max
+}
+
+func colorize(ch rune, norm float64, peakBins map[int]bool, recentBins map[int]time.Time, pulseBins map[int]bool, recentFor time.Duration, now time.Time, start, end int) []rune {
+	if norm < 0 {
+		norm = 0
+	} else if norm > 1 {
+		norm = 1
+	}
+	shade := int(232 + norm*23)
+	colorCode := shade
+	if isRecentRange(recentBins, recentFor, now, start, end) {
+		colorCode = 226
+	} else if isPulseRange(pulseBins, start, end) {
+		colorCode = 27
+	} else if isPeakRange(peakBins, start, end) {
+		colorCode = 196
+	}
+	seq := fmt.Sprintf("\x1b[38;5;%dm", colorCode)
+	reset := "\x1b[0m"
+	r := []rune(seq)
+	r = append(r, ch)
+	r = append(r, []rune(reset)...)
+	return r
+}
+
+func isPeakRange(peakBins map[int]bool, start, end int) bool {
+	if len(peakBins) == 0 {
+		return false
+	}
+	for i := start; i < end; i++ {
+		if peakBins[i] {
+			return true
+		}
+	}
+	return false
+}
+
+func isRecentRange(recentBins map[int]time.Time, recentFor time.Duration, now time.Time, start, end int) bool {
+	if len(recentBins) == 0 {
+		return false
+	}
+	for i := start; i < end; i++ {
+		if t, ok := recentBins[i]; ok {
+			if now.Sub(t) <= recentFor {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isPulseRange(pulseBins map[int]bool, start, end int) bool {
+	if len(pulseBins) == 0 {
+		return false
+	}
+	for i := start; i < end; i++ {
+		if pulseBins[i] {
+			return true
+		}
+	}
+	return false
+}
+
+func candidateHighlightBins(selected, chosen []candidate, bandStart, binWidth float64, binCount int) map[int]bool {
+	highlight := make(map[int]bool)
+	var src []candidate
+	if len(chosen) == 5 {
+		src = chosen
+	} else {
+		src = selected
+	}
+	for _, c := range src {
+		bin := int((c.freqHz - bandStart) / binWidth)
+		for i := bin - 1; i <= bin+1; i++ {
+			if i >= 0 && i < binCount {
+				highlight[i] = true
+			}
+		}
+	}
+	return highlight
+}
+
+func percentile(vals []float64, p float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	if p <= 0 {
+		return vals[0]
+	}
+	if p >= 1 {
+		return vals[len(vals)-1]
+	}
+	cp := make([]float64, len(vals))
+	copy(cp, vals)
+	sort.Float64s(cp)
+	pos := p * float64(len(cp)-1)
+	i := int(math.Floor(pos))
+	f := pos - float64(i)
+	if i+1 < len(cp) {
+		return cp[i] + f*(cp[i+1]-cp[i])
+	}
+	return cp[i]
 }

@@ -25,6 +25,9 @@ COPY ./ ./
 # Build the binaries without debugging symbols
 RUN CGO_ENABLED=1 go build -o /tmp/rtldavis .
 RUN CGO_ENABLED=1 go build -o /tmp/freqscan ./cmd/freqscan
+RUN CGO_ENABLED=1 go build -o /tmp/freqcal ./cmd/freqcal
+RUN CGO_ENABLED=1 go build -o /tmp/freqscope ./cmd/freqscope
+RUN CGO_ENABLED=1 go build -o /tmp/paramsweep ./cmd/paramsweep
 
 ############################
 # Runtime
@@ -42,6 +45,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy the built binaries from the builder stage
 COPY --from=builder /tmp/rtldavis /usr/local/bin/rtldavis
 COPY --from=builder /tmp/freqscan /usr/local/bin/freqscan
+COPY --from=builder /tmp/freqcal /usr/local/bin/freqcal
+COPY --from=builder /tmp/freqscope /usr/local/bin/freqscope
+COPY --from=builder /tmp/paramsweep /usr/local/bin/paramsweep
 
 # Default command runs rtldavis; override or use docker exec for tools like rtl_test
 ENTRYPOINT ["/usr/local/bin/rtldavis"]
